@@ -1,0 +1,44 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background-color: #080b10;
+    color: #e8eef6;
+  }
+
+  body {
+    background-color: #080b10;
+    background-image:
+      radial-gradient(circle at 12% 0%, rgba(234, 179, 8, 0.045), transparent 34%),
+      radial-gradient(circle at 88% 0%, rgba(148, 163, 184, 0.045), transparent 36%);
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbar for terminal tables */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0b0f16;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1f2b3d;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #2f4059;
+}
