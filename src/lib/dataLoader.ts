@@ -24,7 +24,8 @@ export interface ResponseGuardDecision {
     | 'OUT_OF_ORDER_SEQUENCE'
     | 'MISSING_TIMESTAMP'
     | 'STALE_TIMESTAMP'
-    | 'STALE_SYMBOL_TIMESTAMP';
+    | 'STALE_SYMBOL_TIMESTAMP'
+      | 'FUTURE_TIMESTAMP';
   nextWatermark: AppliedReportWatermark;
 }
 
@@ -88,7 +89,11 @@ export function evaluateResponseFreshness(
   }
 
   const incomingGenMs = extractPayloadTimestampMs(incomingPayload);
-  const incomingSymMs = extractSymbolUpdatedAtMs(incomingPayload);
+  // P0-3: timestamp tuong lai >60s bi tu choi, khong tien watermark
+    if (incomingGenMs !== null && incomingGenMs > Date.now() + 60_000) {
+      return { apply: false, reason: 'FUTURE_TIMESTAMP', nextWatermark: current };
+    }
+    const incomingSymMs = extractSymbolUpdatedAtMs(incomingPayload);
 
   if (current.generatedAtMs !== null) {
     if (incomingGenMs === null) {
@@ -105,30 +110,6 @@ export function evaluateResponseFreshness(
         nextWatermark: current,
       };
     }
-  }
-
-  if (
-    current.symbolUpdatedAtMs.XAUUSD !== null &&
-    incomingSymMs.XAUUSD !== null &&
-    incomingSymMs.XAUUSD < current.symbolUpdatedAtMs.XAUUSD
-  ) {
-    return {
-      apply: false,
-      reason: 'STALE_SYMBOL_TIMESTAMP',
-      nextWatermark: current,
-    };
-  }
-
-  if (
-    current.symbolUpdatedAtMs.XAGUSD !== null &&
-    incomingSymMs.XAGUSD !== null &&
-    incomingSymMs.XAGUSD < current.symbolUpdatedAtMs.XAGUSD
-  ) {
-    return {
-      apply: false,
-      reason: 'STALE_SYMBOL_TIMESTAMP',
-      nextWatermark: current,
-    };
   }
 
   return {
