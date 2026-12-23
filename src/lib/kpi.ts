@@ -1,5 +1,23 @@
 import { COCKPIT_RULES } from '@/config/reportConfig';
-import type { CloseLabelType, HistoryPlanRecord, KpiSummary } from '@/types/cockpit';
+import type {
+  AccountMode,
+  CloseLabelType,
+  HistoryPlanRecord,
+  KpiSummary,
+} from '@/types/cockpit';
+
+export const KNOWN_CLOSE_TYPES: readonly CloseLabelType[] = [
+  'BOT_CLOSED',
+  'BROKER_TP',
+  'BROKER_SL',
+  'MANUAL_EXTERNAL',
+] as const;
+
+export const KNOWN_ACCOUNT_MODES: readonly AccountMode[] = [
+  'REAL',
+  'DEMO',
+  'PAPER',
+] as const;
 
 export interface EquityPoint {
   index: number;
@@ -11,12 +29,36 @@ export interface EquityPoint {
   closeType: CloseLabelType;
 }
 
+export function normalizeCloseType(raw: unknown): CloseLabelType | 'UNKNOWN' {
+  if (
+    raw === 'BOT_CLOSED' ||
+    raw === 'BROKER_TP' ||
+    raw === 'BROKER_SL' ||
+    raw === 'MANUAL_EXTERNAL'
+  ) {
+    return raw;
+  }
+  return 'UNKNOWN';
+}
+
+export function normalizeAccountMode(raw: unknown): AccountMode | 'UNKNOWN' {
+  if (raw === 'REAL' || raw === 'DEMO' || raw === 'PAPER') {
+    return raw;
+  }
+  return 'UNKNOWN';
+}
+
+function isValidOutcomeR(raw: unknown): raw is number {
+  return typeof raw === 'number' && Number.isFinite(raw);
+}
+
 /**
  * Tính toàn bộ chỉ số KPI trực tiếp từ danh sách bản ghi lịch sử đã lọc.
- * Không sử dụng bất kỳ hằng số KPI gán cứng nào.
+ * - Loại bỏ và đếm riêng mọi bản ghi có `closeType` không xác định (UNKNOWN).
+ * - Loại bỏ và đếm riêng mọi bản ghi có `accountMode` không xác định (UNKNOWN) hoặc `outcomeR` lỗi.
+ * - Tuyệt đối không trộn lẫn bản ghi REAL, DEMO và PAPER trong cùng một KPI.
  */
 export function computeKpiSummary(records: HistoryPlanRecord[]): KpiSummary {
-  const sampleSize = records.length;
   const closeTypeCounts: Record<CloseLabelType, number> = {
     BOT_CLOSED: 0,
     BROKER_TP: 0,
@@ -24,6 +66,77 @@ export function computeKpiSummary(records: HistoryPlanRecord[]): KpiSummary {
     MANUAL_EXTERNAL: 0,
   };
 
+  const accountModeCounts: Record<AccountMode | 'UNKNOWN', number> = {
+    REAL: 0,
+    DEMO: 0,
+    PAPER: 0,
+    UNKNOWN: 0,
+  };
+
+  let unknownCloseTypeCount = 0;
+  let unknownAccountModeCount = 0;
+  let invalidOutcomeCount = 0;
+
+  const eligible: Array<{ record: HistoryPlanRecord; closeType: CloseLabelType; mode: AccountMode }> = [];
+  const presentModesSet = new Set<AccountMode>();
+
+  for (const r of records) {
+    const mode = normalizeAccountMode(r.accountMode);
+    accountModeCounts[mode] += 1;
+
+    const closeType = normalizeCloseType(r.closeType);
+    const hasValidOutcome = isValidOutcomeR(r.outcomeR);
+
+    if (closeType === 'UNKNOWN') {
+      unknownCloseTypeCount += 1;
+      continue;
+    }
+
+    if (mode === 'UNKNOWN') {
+      unknownAccountModeCount += 1;
+      continue;
+    }
+
+    if (!hasValidOutcome) {
+      invalidOutcomeCount += 1;
+      continue;
+    }
+
+    presentModesSet.add(mode);
+    eligible.push({ record: r, closeType, mode });
+  }
+
+  const presentAccountModes = Array.from(presentModesSet);
+  const isMixedAccountModes = presentAccountModes.length > 1;
+
+  if (isMixedAccountModes) {
+    return {
+      sampleSize: 0,
+      filteredTotalRecords: records.length,
+      unknownCloseTypeCount,
+      unknownAccountModeCount,
+      invalidOutcomeCount,
+      isMixedAccountModes: true,
+      presentAccountModes,
+      kpiAccountMode: null,
+      accountModeCounts,
+      isSmallSample: false,
+      wins: 0,
+      losses: 0,
+      breakevens: 0,
+      winRatePct: 0,
+      expectancyR: 0,
+      totalR: 0,
+      profitFactor: null,
+      grossProfitR: 0,
+      grossLossR: 0,
+      avgWinR: 0,
+      avgLossR: 0,
+      closeTypeCounts,
+    };
+  }
+
+  const sampleSize = eligible.length;
   let wins = 0;
   let losses = 0;
   let breakevens = 0;
@@ -31,15 +144,16 @@ export function computeKpiSummary(records: HistoryPlanRecord[]): KpiSummary {
   let grossLossR = 0;
   let totalR = 0;
 
-  for (const r of records) {
-    closeTypeCounts[r.closeType] = (closeTypeCounts[r.closeType] ?? 0) + 1;
-    totalR += r.outcomeR;
-    if (r.outcomeR > 0.0001) {
+  for (const item of eligible) {
+    closeTypeCounts[item.closeType] += 1;
+    const outcome = item.record.outcomeR;
+    totalR += outcome;
+    if (outcome > 0.0001) {
       wins += 1;
-      grossProfitR += r.outcomeR;
-    } else if (r.outcomeR < -0.0001) {
+      grossProfitR += outcome;
+    } else if (outcome < -0.0001) {
       losses += 1;
-      grossLossR += Math.abs(r.outcomeR);
+      grossLossR += Math.abs(outcome);
     } else {
       breakevens += 1;
     }
@@ -59,6 +173,14 @@ export function computeKpiSummary(records: HistoryPlanRecord[]): KpiSummary {
 
   return {
     sampleSize,
+    filteredTotalRecords: records.length,
+    unknownCloseTypeCount,
+    unknownAccountModeCount,
+    invalidOutcomeCount,
+    isMixedAccountModes: false,
+    presentAccountModes,
+    kpiAccountMode: presentAccountModes[0] ?? null,
+    accountModeCounts,
     isSmallSample: sampleSize < COCKPIT_RULES.MIN_MEANINGFUL_SAMPLE,
     wins,
     losses,
@@ -76,28 +198,47 @@ export function computeKpiSummary(records: HistoryPlanRecord[]): KpiSummary {
 }
 
 /**
- * Dựng chuỗi đường cong R tích lũy theo thứ tự thời gian tăng dần.
+ * Dựng chuỗi đường cong R tích lũy chỉ từ bản ghi hợp lệ cùng một chế độ tài khoản.
+ * Trả về mảng rỗng nếu dữ liệu bị trộn REAL/DEMO/PAPER.
  */
 export function computeEquityCurve(records: HistoryPlanRecord[]): EquityPoint[] {
-  const chronological = [...records].sort(
-    (a, b) => Date.parse(a.timeUtc) - Date.parse(b.timeUtc)
+  const validItems: Array<{ record: HistoryPlanRecord; closeType: CloseLabelType; mode: AccountMode }> = [];
+  const modes = new Set<AccountMode>();
+
+  for (const r of records) {
+    const closeType = normalizeCloseType(r.closeType);
+    const mode = normalizeAccountMode(r.accountMode);
+    if (closeType === 'UNKNOWN' || mode === 'UNKNOWN' || !isValidOutcomeR(r.outcomeR)) {
+      continue;
+    }
+    modes.add(mode);
+    validItems.push({ record: r, closeType, mode });
+  }
+
+  if (modes.size > 1) {
+    return [];
+  }
+
+  const chronological = validItems.sort(
+    (a, b) => (Date.parse(a.record.timeUtc) || 0) - (Date.parse(b.record.timeUtc) || 0)
   );
   let running = 0;
-  return chronological.map((r, idx) => {
-    running = Number((running + r.outcomeR).toFixed(3));
+  return chronological.map((item, idx) => {
+    running = Number((running + item.record.outcomeR).toFixed(3));
     return {
       index: idx + 1,
-      id: r.id,
-      timeUtc: r.timeUtc,
-      symbol: r.symbol,
-      outcomeR: r.outcomeR,
+      id: item.record.id,
+      timeUtc: item.record.timeUtc,
+      symbol: item.record.symbol,
+      outcomeR: item.record.outcomeR,
       cumulativeR: running,
-      closeType: r.closeType,
+      closeType: item.closeType,
     };
   });
 }
 
 export function formatSignedR(value: number): string {
+  if (!Number.isFinite(value)) return '—';
   const abs = Math.abs(value).toFixed(2);
   if (value > 0.0001) return `+${abs}R`;
   if (value < -0.0001) return `-${abs}R`;

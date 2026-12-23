@@ -1,41 +1,62 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import {
   AlertCircle,
   Bot,
   Filter,
   Hand,
+  HelpCircle,
   RotateCcw,
   Search,
   Server,
 } from 'lucide-react';
-import { computeEquityCurve, computeKpiSummary, formatSignedR } from '@/lib/kpi';
+import {
+  computeEquityCurve,
+  computeKpiSummary,
+  formatSignedR,
+  normalizeAccountMode,
+  normalizeCloseType,
+} from '@/lib/kpi';
+import { formatPrice, parseStrictDirection } from '@/lib/scoring';
 import { formatVnTimestamp } from '@/lib/sessions';
 import type {
-  CloseLabelType,
+  AccountMode,
+  AccountModeFilterValue,
+  CloseFilterValue,
+  HistoryFilterState,
   HistoryPlanRecord,
-  SymbolCode,
 } from '@/types/cockpit';
 import { KpiHeaderAndCurve } from './KpiHeaderAndCurve';
+
+export const DEFAULT_HISTORY_FILTERS: HistoryFilterState = {
+  symbol: 'ALL',
+  direction: 'ALL',
+  outcome: 'ALL',
+  closeType: 'ALL',
+  accountMode: 'ALL',
+  excludeManual: false,
+  searchQuery: '',
+  pageSize: 20,
+};
 
 interface HistorySectionProps {
   records: HistoryPlanRecord[];
   isSample: boolean;
+  filters: HistoryFilterState;
+  onFiltersChange: (next: HistoryFilterState) => void;
+  onResetFilters: () => void;
 }
 
-type SymbolFilter = 'ALL' | SymbolCode;
-type DirectionFilter = 'ALL' | 'BUY' | 'SELL';
-type OutcomeFilter = 'ALL' | 'WIN' | 'LOSS' | 'BE';
-type CloseFilter = 'ALL' | CloseLabelType;
-
 function CloseTypeBadge({
-  closeType,
+  rawCloseType,
   closeLabel,
 }: {
-  closeType: CloseLabelType;
+  rawCloseType: unknown;
   closeLabel: string;
 }) {
+  const closeType = normalizeCloseType(rawCloseType);
+
   if (closeType === 'BOT_CLOSED') {
     return (
       <div className="flex flex-col items-start gap-0.5">
@@ -72,80 +93,94 @@ function CloseTypeBadge({
     );
   }
 
+  if (closeType === 'MANUAL_EXTERNAL') {
+    return (
+      <div className="flex flex-col items-start gap-0.5">
+        <span
+          title="Lệnh đóng thủ công / ngoài hệ thống — không tính là hiệu suất bot"
+          className="inline-flex items-center gap-1 rounded border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300"
+        >
+          <Hand className="h-3 w-3" />
+          Thủ công / Ngoài bot
+        </span>
+        <span className="text-[10px] text-amber-200/75">
+          {closeLabel} · Không tính hiệu suất bot
+        </span>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col items-start gap-0.5">
       <span
-        title="Lệnh đóng thủ công / ngoài hệ thống — không tính là hiệu suất bot"
-        className="inline-flex items-center gap-1 rounded border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300"
+        title="Loại đóng lệnh không xác định — bị loại khỏi KPI và đếm riêng"
+        className="inline-flex items-center gap-1 rounded border border-violet-500/45 bg-violet-500/15 px-2 py-0.5 text-[11px] font-semibold text-violet-300"
       >
-        <Hand className="h-3 w-3" />
-        Thủ công / Ngoài bot
+        <HelpCircle className="h-3 w-3" />
+        Không xác định (UNKNOWN)
       </span>
-      <span className="text-[10px] text-amber-200/75">
-        {closeLabel} · Không tính hiệu suất bot
+      <span className="text-[10px] text-violet-200/80">
+        Giá trị gốc: {String(rawCloseType ?? 'thiếu')} · Loại khỏi KPI
       </span>
     </div>
   );
 }
 
-export function HistorySection({ records, isSample }: HistorySectionProps) {
-  const [symbolFilter, setSymbolFilter] = useState<SymbolFilter>('ALL');
-  const [directionFilter, setDirectionFilter] = useState<DirectionFilter>('ALL');
-  const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>('ALL');
-  const [closeFilter, setCloseFilter] = useState<CloseFilter>('ALL');
-  const [excludeManual, setExcludeManual] = useState<boolean>(false);
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [pageSize, setPageSize] = useState<number>(20);
+export function HistorySection({
+  records,
+  isSample,
+  filters,
+  onFiltersChange,
+  onResetFilters,
+}: HistorySectionProps) {
+  const patchFilter = <K extends keyof HistoryFilterState>(
+    key: K,
+    value: HistoryFilterState[K]
+  ) => {
+    onFiltersChange({ ...filters, [key]: value });
+  };
 
   const filtered = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = filters.searchQuery.trim().toLowerCase();
     return records
       .filter((r) => {
-        if (symbolFilter !== 'ALL' && r.symbol !== symbolFilter) return false;
-        if (directionFilter !== 'ALL' && r.direction !== directionFilter) return false;
-        if (excludeManual && r.closeType === 'MANUAL_EXTERNAL') return false;
-        if (closeFilter !== 'ALL' && r.closeType !== closeFilter) return false;
-        if (outcomeFilter === 'WIN' && r.outcomeR <= 0.0001) return false;
-        if (outcomeFilter === 'LOSS' && r.outcomeR >= -0.0001) return false;
-        if (outcomeFilter === 'BE' && Math.abs(r.outcomeR) > 0.0001) return false;
+        if (!r || typeof r !== 'object') return false;
+        const normClose = normalizeCloseType(r.closeType);
+        const normMode = normalizeAccountMode(r.accountMode);
+        const normDir = parseStrictDirection(r.direction);
+        const outcomeOk = typeof r.outcomeR === 'number' && Number.isFinite(r.outcomeR);
+
+        if (filters.symbol !== 'ALL' && r.symbol !== filters.symbol) return false;
+        if (filters.direction !== 'ALL' && normDir !== filters.direction) return false;
+        if (filters.accountMode !== 'ALL' && normMode !== filters.accountMode) return false;
+        if (filters.excludeManual && normClose === 'MANUAL_EXTERNAL') return false;
+        if (filters.closeType !== 'ALL' && normClose !== filters.closeType) return false;
+        if (filters.outcome === 'WIN' && (!outcomeOk || r.outcomeR <= 0.0001)) return false;
+        if (filters.outcome === 'LOSS' && (!outcomeOk || r.outcomeR >= -0.0001)) return false;
+        if (filters.outcome === 'BE' && (!outcomeOk || Math.abs(r.outcomeR) > 0.0001)) return false;
         if (q) {
-          const hay = `${r.id} ${r.symbol} ${r.session} ${r.closeLabel} ${r.note ?? ''}`.toLowerCase();
+          const hay = `${r.id ?? ''} ${r.symbol ?? ''} ${r.session ?? ''} ${r.closeLabel ?? ''} ${r.closeType ?? ''} ${r.accountMode ?? ''} ${r.note ?? ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
       })
-      .sort((a, b) => Date.parse(b.timeUtc) - Date.parse(a.timeUtc));
-  }, [
-    records,
-    symbolFilter,
-    directionFilter,
-    outcomeFilter,
-    closeFilter,
-    excludeManual,
-    searchQuery,
-  ]);
+      .sort((a, b) => (Date.parse(b.timeUtc) || 0) - (Date.parse(a.timeUtc) || 0));
+  }, [records, filters]);
 
   const kpi = useMemo(() => computeKpiSummary(filtered), [filtered]);
   const curve = useMemo(() => computeEquityCurve(filtered), [filtered]);
 
   const hasActiveFilter =
-    symbolFilter !== 'ALL' ||
-    directionFilter !== 'ALL' ||
-    outcomeFilter !== 'ALL' ||
-    closeFilter !== 'ALL' ||
-    excludeManual ||
-    searchQuery.trim().length > 0;
+    filters.symbol !== 'ALL' ||
+    filters.direction !== 'ALL' ||
+    filters.outcome !== 'ALL' ||
+    filters.closeType !== 'ALL' ||
+    filters.accountMode !== 'ALL' ||
+    filters.excludeManual ||
+    filters.searchQuery.trim().length > 0;
 
-  const resetFilters = () => {
-    setSymbolFilter('ALL');
-    setDirectionFilter('ALL');
-    setOutcomeFilter('ALL');
-    setCloseFilter('ALL');
-    setExcludeManual(false);
-    setSearchQuery('');
-  };
-
-  const visibleRows = pageSize === 0 ? filtered : filtered.slice(0, pageSize);
+  const visibleRows =
+    filters.pageSize === 0 ? filtered : filtered.slice(0, filters.pageSize);
 
   return (
     <section
@@ -169,15 +204,15 @@ export function HistorySection({ records, isSample }: HistorySectionProps) {
             )}
           </div>
           <p className="mt-0.5 text-xs text-slate-400">
-            KPI được tính trực tiếp theo bộ lọc bên dưới. Nhãn đóng lệnh phân biệt rõ Bot đóng, Broker TP/SL và Thủ công/Ngoài hệ thống.
+            KPI chỉ tính từ bản ghi hợp lệ cùng một chế độ tài khoản (không trộn REAL/DEMO). Nhãn đóng lệnh UNKNOWN bị loại khỏi KPI và đếm riêng.
           </p>
         </div>
 
         <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-terminal-border-strong bg-terminal-elevated px-3 py-1.5 text-xs text-slate-200 select-none hover:border-slate-500">
           <input
             type="checkbox"
-            checked={excludeManual}
-            onChange={(e) => setExcludeManual(e.target.checked)}
+            checked={filters.excludeManual}
+            onChange={(e) => patchFilter('excludeManual', e.target.checked)}
             className="h-3.5 w-3.5 rounded border-slate-600 bg-terminal-bg accent-amber-400"
           />
           <span>Loại lệnh thủ công khỏi KPI (chỉ tính Bot &amp; Broker TP/SL)</span>
@@ -189,7 +224,8 @@ export function HistorySection({ records, isSample }: HistorySectionProps) {
         kpi={kpi}
         curve={curve}
         isSample={isSample}
-        excludeManual={excludeManual}
+        excludeManual={filters.excludeManual}
+        onSelectAccountMode={(mode: AccountMode) => patchFilter('accountMode', mode)}
       />
 
       {/* Filter Toolbar */}
@@ -201,9 +237,26 @@ export function HistorySection({ records, isSample }: HistorySectionProps) {
           </div>
 
           <select
+            aria-label="Lọc theo chế độ tài khoản"
+            value={filters.accountMode}
+            onChange={(e) =>
+              patchFilter('accountMode', e.target.value as AccountModeFilterValue)
+            }
+            className="rounded-md border border-terminal-border-strong bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-200 focus:border-gold-400 focus:outline-none"
+          >
+            <option value="ALL">Mọi chế độ (chặn trộn KPI)</option>
+            <option value="REAL">REAL (Tiền thật)</option>
+            <option value="DEMO">DEMO (Mô phỏng)</option>
+            <option value="PAPER">PAPER (Giấy)</option>
+            <option value="UNKNOWN">Không xác định (UNKNOWN)</option>
+          </select>
+
+          <select
             aria-label="Lọc theo mã"
-            value={symbolFilter}
-            onChange={(e) => setSymbolFilter(e.target.value as SymbolFilter)}
+            value={filters.symbol}
+            onChange={(e) =>
+              patchFilter('symbol', e.target.value as HistoryFilterState['symbol'])
+            }
             className="rounded-md border border-terminal-border-strong bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-200 focus:border-gold-400 focus:outline-none"
           >
             <option value="ALL">Tất cả mã (XAU &amp; XAG)</option>
@@ -213,8 +266,10 @@ export function HistorySection({ records, isSample }: HistorySectionProps) {
 
           <select
             aria-label="Lọc theo hướng"
-            value={directionFilter}
-            onChange={(e) => setDirectionFilter(e.target.value as DirectionFilter)}
+            value={filters.direction}
+            onChange={(e) =>
+              patchFilter('direction', e.target.value as HistoryFilterState['direction'])
+            }
             className="rounded-md border border-terminal-border-strong bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-200 focus:border-gold-400 focus:outline-none"
           >
             <option value="ALL">Mọi hướng</option>
@@ -224,8 +279,10 @@ export function HistorySection({ records, isSample }: HistorySectionProps) {
 
           <select
             aria-label="Lọc theo kết quả"
-            value={outcomeFilter}
-            onChange={(e) => setOutcomeFilter(e.target.value as OutcomeFilter)}
+            value={filters.outcome}
+            onChange={(e) =>
+              patchFilter('outcome', e.target.value as HistoryFilterState['outcome'])
+            }
             className="rounded-md border border-terminal-border-strong bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-200 focus:border-gold-400 focus:outline-none"
           >
             <option value="ALL">Mọi kết quả</option>
@@ -236,8 +293,8 @@ export function HistorySection({ records, isSample }: HistorySectionProps) {
 
           <select
             aria-label="Lọc theo loại đóng lệnh"
-            value={closeFilter}
-            onChange={(e) => setCloseFilter(e.target.value as CloseFilter)}
+            value={filters.closeType}
+            onChange={(e) => patchFilter('closeType', e.target.value as CloseFilterValue)}
             className="rounded-md border border-terminal-border-strong bg-terminal-bg px-2.5 py-1.5 text-xs text-slate-200 focus:border-gold-400 focus:outline-none"
           >
             <option value="ALL">Mọi nguồn đóng lệnh</option>
@@ -245,14 +302,15 @@ export function HistorySection({ records, isSample }: HistorySectionProps) {
             <option value="BROKER_TP">Broker TP</option>
             <option value="BROKER_SL">Broker SL</option>
             <option value="MANUAL_EXTERNAL">Thủ công / Ngoài hệ thống</option>
+            <option value="UNKNOWN">Không xác định (UNKNOWN · loại KPI)</option>
           </select>
 
           <div className="relative flex-1 min-w-[180px]">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
             <input
               type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              value={filters.searchQuery}
+              onChange={(e) => patchFilter('searchQuery', e.target.value)}
               placeholder="Tìm mã lệnh, phiên, lý do đóng..."
               className="w-full rounded-md border border-terminal-border-strong bg-terminal-bg py-1.5 pl-8 pr-3 text-xs text-slate-200 placeholder:text-slate-500 focus:border-gold-400 focus:outline-none"
             />
@@ -261,7 +319,7 @@ export function HistorySection({ records, isSample }: HistorySectionProps) {
           {hasActiveFilter && (
             <button
               type="button"
-              onClick={resetFilters}
+              onClick={onResetFilters}
               className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
             >
               <RotateCcw className="h-3.5 w-3.5" />
@@ -283,12 +341,12 @@ export function HistorySection({ records, isSample }: HistorySectionProps) {
           <p className="mt-1 text-xs text-slate-400">
             {records.length === 0
               ? 'Kiểm tra lại tệp JSON nguồn hoặc chờ hệ thống ghi nhận lệnh đầu tiên.'
-              : 'Thử nới lỏng điều kiện lọc mã, hướng lệnh hoặc nguồn đóng lệnh.'}
+              : 'Thử nới lỏng điều kiện lọc chế độ, mã, hướng lệnh hoặc nguồn đóng lệnh.'}
           </p>
           {hasActiveFilter && (
             <button
               type="button"
-              onClick={resetFilters}
+              onClick={onResetFilters}
               className="mt-4 inline-flex items-center gap-1.5 rounded-md border border-terminal-border-strong bg-terminal-elevated px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-800"
             >
               <RotateCcw className="h-3.5 w-3.5" />
@@ -315,14 +373,29 @@ export function HistorySection({ records, isSample }: HistorySectionProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-terminal-border/80 bg-terminal-bg/40">
-                {visibleRows.map((row) => {
+                {visibleRows.map((row, idx) => {
                   const digits = row.symbol === 'XAUUSD' ? 2 : 3;
-                  const isManual = row.closeType === 'MANUAL_EXTERNAL';
+                  const normClose = normalizeCloseType(row.closeType);
+                  const normMode = normalizeAccountMode(row.accountMode);
+                  const normDir = parseStrictDirection(row.direction);
+                  const isManual = normClose === 'MANUAL_EXTERNAL';
+                  const isUnknownClose = normClose === 'UNKNOWN';
+                  const outcomeOk =
+                    typeof row.outcomeR === 'number' && Number.isFinite(row.outcomeR);
+                  const scoreOk =
+                    typeof row.score === 'number' && Number.isFinite(row.score);
+                  const planRrOk =
+                    typeof row.planRR === 'number' && Number.isFinite(row.planRR);
+
                   return (
                     <tr
-                      key={row.id}
+                      key={row.id || `row-${idx}`}
                       className={`transition-colors hover:bg-terminal-elevated/60 ${
-                        isManual ? 'bg-amber-950/10' : ''
+                        isUnknownClose
+                          ? 'bg-violet-950/15'
+                          : isManual
+                            ? 'bg-amber-950/10'
+                            : ''
                       }`}
                     >
                       <td className="whitespace-nowrap px-3 py-2.5">
@@ -330,7 +403,7 @@ export function HistorySection({ records, isSample }: HistorySectionProps) {
                           {formatVnTimestamp(row.timeUtc)}
                         </div>
                         <div className="text-[10px] text-slate-500">
-                          {row.id} · {row.session}
+                          {row.id || '—'} · {row.session || '—'}
                         </div>
                       </td>
 
@@ -342,75 +415,91 @@ export function HistorySection({ records, isSample }: HistorySectionProps) {
                             }`}
                           />
                           <span className="font-mono font-semibold text-slate-100">
-                            {row.symbol}
+                            {row.symbol || '—'}
                           </span>
                         </div>
-                        <span className="mt-0.5 inline-block rounded bg-terminal-elevated px-1.5 py-0.5 font-mono text-[10px] text-amber-300/90">
-                          {row.accountMode}
+                        <span
+                          className={`mt-0.5 inline-block rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                            normMode === 'REAL'
+                              ? 'bg-emerald-500/15 text-emerald-300'
+                              : normMode === 'UNKNOWN'
+                                ? 'bg-rose-500/15 text-rose-300'
+                                : 'bg-terminal-elevated text-amber-300/90'
+                          }`}
+                        >
+                          {normMode}
                         </span>
                       </td>
 
                       <td className="whitespace-nowrap px-3 py-2.5">
-                        <span
-                          className={`inline-block rounded px-2 py-0.5 font-mono text-[11px] font-bold ${
-                            row.direction === 'BUY'
-                              ? 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
-                              : 'border border-rose-500/35 bg-rose-500/15 text-rose-300'
-                          }`}
-                        >
-                          {row.direction}
-                        </span>
+                        {normDir === 'BUY' ? (
+                          <span className="inline-block rounded border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-300">
+                            BUY
+                          </span>
+                        ) : normDir === 'SELL' ? (
+                          <span className="inline-block rounded border border-rose-500/35 bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] font-bold text-rose-300">
+                            SELL
+                          </span>
+                        ) : (
+                          <span className="inline-block rounded border border-slate-600 bg-slate-800/80 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-300">
+                            {normDir === 'WAIT' ? 'WAIT' : 'UNKNOWN'}
+                          </span>
+                        )}
                       </td>
 
                       <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums">
                         <span
                           className={`font-semibold ${
-                            row.score >= 80
-                              ? 'text-emerald-300'
-                              : row.score >= 65
-                                ? 'text-slate-100'
-                                : 'text-amber-300'
+                            !scoreOk
+                              ? 'text-rose-300'
+                              : row.score >= 80
+                                ? 'text-emerald-300'
+                                : row.score >= 65
+                                  ? 'text-slate-100'
+                                  : 'text-amber-300'
                           }`}
                         >
-                          {row.score}
+                          {scoreOk ? row.score : '—'}
                         </span>
                         <span className="text-slate-500">/100</span>
                       </td>
 
                       <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-slate-200 tabular-nums">
-                        {row.entry.toFixed(digits)}
+                        {formatPrice(row.entry, digits)}
                       </td>
 
                       <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-rose-300/90 tabular-nums">
-                        {row.sl.toFixed(digits)}
+                        {formatPrice(row.sl, digits)}
                       </td>
 
                       <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-emerald-300/90 tabular-nums">
-                        {row.tp.toFixed(digits)}
+                        {formatPrice(row.tp, digits)}
                       </td>
 
                       <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-slate-300 tabular-nums">
-                        {row.planRR.toFixed(2)}R
+                        {planRrOk ? `${row.planRR.toFixed(2)}R` : '—'}
                       </td>
 
                       <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-sm font-bold tabular-nums">
                         <span
                           className={
-                            row.outcomeR > 0.0001
-                              ? 'text-emerald-400'
-                              : row.outcomeR < -0.0001
-                                ? 'text-rose-400'
-                                : 'text-slate-400'
+                            !outcomeOk
+                              ? 'text-rose-300'
+                              : row.outcomeR > 0.0001
+                                ? 'text-emerald-400'
+                                : row.outcomeR < -0.0001
+                                  ? 'text-rose-400'
+                                  : 'text-slate-400'
                           }
                         >
-                          {formatSignedR(row.outcomeR)}
+                          {outcomeOk ? formatSignedR(row.outcomeR) : 'Lỗi'}
                         </span>
                       </td>
 
                       <td className="px-3 py-2.5">
                         <CloseTypeBadge
-                          closeType={row.closeType}
-                          closeLabel={row.closeLabel}
+                          rawCloseType={row.closeType}
+                          closeLabel={row.closeLabel || '—'}
                         />
                       </td>
                     </tr>
@@ -433,9 +522,9 @@ export function HistorySection({ records, isSample }: HistorySectionProps) {
                 <button
                   key={size}
                   type="button"
-                  onClick={() => setPageSize(size)}
+                  onClick={() => patchFilter('pageSize', size)}
                   className={`rounded-md border px-2.5 py-1 font-mono text-xs transition-colors ${
-                    pageSize === size
+                    filters.pageSize === size
                       ? 'border-gold-400/60 bg-gold-500/15 font-semibold text-gold-400'
                       : 'border-terminal-border bg-terminal-elevated text-slate-300 hover:border-slate-600'
                   }`}

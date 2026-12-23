@@ -61,7 +61,7 @@ export function HonestyBanner({ isSample, accountMode }: HonestyBannerProps) {
           MT5 XAU/XAG Cockpit Report · Module web độc lập (không phụ thuộc cloud, không theo dõi người dùng, không lưu khóa bí mật).
         </span>
         <span className="font-mono">
-          Khung M15 · Múi giờ VN (Asia/Ho_Chi_Minh) · Ngưỡng điểm 65 · RR ≥ 1,6
+          Khung M15 · Múi giờ VN (Asia/Ho_Chi_Minh) · Ngưỡng điểm 65 · RR ≥ 1,6 · Tuổi dữ liệu &lt; 60s
         </span>
       </div>
     </footer>

@@ -28,8 +28,10 @@ export const COCKPIT_RULES = {
   MIN_RR: 1.6,
   /** Ngưỡng FOMO: giá đã chạy quá 0.5×ATR khỏi Entry theo hướng tín hiệu */
   FOMO_ATR_MULTIPLIER: 0.5,
-  /** Số giây tối đa trước khi dữ liệu bị đánh dấu cũ (Stale) */
-  STALE_THRESHOLD_SECONDS: 180,
+  /** Số giây tối đa cho phép độ tuổi dữ liệu (< 60s; bằng hoặc vượt sẽ bị chặn Stale) */
+  STALE_THRESHOLD_SECONDS: 60,
+  /** Sai số đồng hồ tương lai tối đa cho phép (giây); vượt quá bị chặn fail-closed */
+  FUTURE_CLOCK_SKEW_SECONDS: 5,
   /** Số mẫu lịch sử tối thiểu để thống kê KPI có ý nghĩa */
   MIN_MEANINGFUL_SAMPLE: 10,
   /** Múi giờ hiển thị chuẩn Việt Nam */

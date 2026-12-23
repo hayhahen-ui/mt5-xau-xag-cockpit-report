@@ -19,7 +19,7 @@ Module báo cáo tín hiệu giao dịch **Vàng (`XAUUSD`)** và **Bạc (`XAGU
    - **RSI(14)** hiển thị rõ giá trị tham khảo với **0 điểm (trọng số 0)**.
    - Mức giá kế hoạch (`Entry`, `SL`, `TP1`, `TP2`), thanh đo **RR kế hoạch** và **RR trực tiếp** kèm vạch ngưỡng **1,6R**.
    - Độ tuổi dữ liệu (giây) tự cập nhật mỗi giây.
-   - Liệt kê chi tiết toàn bộ **lý do bị chặn / chưa kích hoạt**: điểm thấp (`< 65`), RR thấp (`< 1,6`), cảnh báo FOMO (`> 0,5×ATR` so với Entry), chặn tin kinh tế mạnh (`HIGH`), dữ liệu cũ (`Stale`).
+   - Liệt kê chi tiết toàn bộ **lý do bị chặn / chưa kích hoạt** theo nguyên tắc **fail-closed**: thiếu/sai hướng (`UNKNOWN`, tuyệt đối không mặc định thành `SELL`), điểm thấp hoặc sai (`< 65`), RR kế hoạch/trực tiếp thấp (`< 1,6`), `fomo` không tường minh `false` hoặc lệch giá `> 0,5×ATR`, `newsBlocked` không tường minh `false` hoặc chặn tin mạnh (`HIGH`), `ATR ≤ 0` hoặc thiếu, mốc thời gian thiếu/ở tương lai quá sai số đồng hồ (5s), dữ liệu cũ (**tuổi dữ liệu ≥ 60s**).
    - Trạng thái `WAIT` sử dụng tông trung tính tách biệt hoàn toàn để không bao giờ gây nhầm lẫn với tín hiệu vào lệnh.
 2. **Đồng hồ phiên giao dịch giờ Việt Nam (`Asia/Ho_Chi_Minh`)**:
    - Hiển thị giờ VN, giờ UTC, tên phiên đang mở (`Sydney`, `Tokyo`, `London`, `New York`, vùng giao thoa) và trạng thái 4 phiên quốc tế.
@@ -27,9 +27,12 @@ Module báo cáo tín hiệu giao dịch **Vàng (`XAUUSD`)** và **Bạc (`XAGU
 3. **Lịch sử kế hoạch & KPI động**:
    - Toàn bộ KPI (`n`, `Tỷ lệ thắng`, `Expectancy R`, `Tổng R`, `Profit Factor`) và đường cong R tích lũy được tính trực tiếp từ dữ liệu đã lọc, **không gán cứng giá trị**.
    - Tự động bật cảnh báo khi cỡ mẫu nhỏ (**`n < 10`** — chưa đủ ý nghĩa thống kê).
-   - Phân biệt rõ nhãn đóng lệnh: **`Bot đóng`**, **`Broker TP/SL`** và **`Thủ công / Ngoài hệ thống`** (có công tắc loại lệnh thủ công khỏi KPI để đánh giá riêng hiệu suất bot).
-4. **Tầng dữ liệu một cấu hình duy nhất + dữ liệu mẫu tích hợp**:
-   - Mặc định đọc `public/data/sample-report.json` (88 bản ghi lịch sử + ảnh chụp hiện tại cho XAUUSD & XAGUSD, gắn nhãn rõ **DỮ LIỆU MẪU · DEMO**).
+   - Phân biệt rõ nhãn đóng lệnh: **`Bot đóng`**, **`Broker TP/SL`**, **`Thủ công / Ngoài hệ thống`** (có công tắc loại lệnh thủ công khỏi KPI để đánh giá riêng hiệu suất bot) và **`Không xác định (UNKNOWN)`** (bị loại khỏi KPI và đếm riêng).
+   - **Tuyệt đối không trộn lẫn bản ghi `REAL`, `DEMO` và `PAPER` trong cùng một KPI**: nếu phát hiện nhiều chế độ tài khoản cùng xuất hiện, hệ thống chặn hiển thị KPI gộp và yêu cầu chọn riêng một chế độ.
+4. **Tầng dữ liệu an toàn + chống ghi đè ngược (race guard)**:
+   - Mặc định đọc `public/data/sample-report.json` (88 bản ghi lịch sử DEMO + ảnh chụp hiện tại cho XAUUSD & XAGUSD, gắn nhãn rõ **DỮ LIỆU MẪU · DEMO**).
+   - Tự động bỏ qua phản hồi API đến sai thứ tự hoặc có mốc thời gian (`generatedAt`/`updatedAt`) cũ hơn dữ liệu mới nhất đã áp dụng để không ghi đè trạng thái `BLOCKED` mới hơn.
+   - Giữ nguyên toàn bộ bộ lọc của người dùng (bao gồm bộ lọc loại đóng lệnh `closeType`) khi làm mới thủ công hoặc tự động.
    - Hỗ trợ đầy đủ trạng thái Đang tải, Trống và Lỗi bằng tiếng Việt.
 
 ---
@@ -51,9 +54,12 @@ npm run typecheck
 
 # Build bản production tĩnh (xuất ra thư mục out/)
 npm run build
+
+# Chạy phục vụ bản xuất tĩnh out/ (mặc định http://0.0.0.0:3000, không dùng next start)
+npm start
 ```
 
-Sau khi chạy `npm run build`, thư mục `out/` chứa toàn bộ HTML/CSS/JS tĩnh có thể triển khai trực tiếp lên **Nginx, Cloudflare Pages, Netlify, Vercel, Render Static Site** hoặc bất kỳ máy chủ tĩnh nào mà không cần runtime Node.
+Sau khi chạy `npm run build`, thư mục `out/` chứa toàn bộ HTML/CSS/JS tĩnh có thể triển khai trực tiếp lên **Nginx, Cloudflare Pages, Netlify, Vercel, Render Static Site** hoặc chạy trực tiếp bằng `npm start` (`scripts/serve-out.mjs`, không phụ thuộc thư viện ngoài, không liệt kê thư mục).
 
 ---
 
@@ -83,7 +89,7 @@ NEXT_PUBLIC_REPORT_API_URL="https://your-domain.com/api/mt5-cockpit-report.json"
   "isSample": false,
   "accountMode": "DEMO",
   "sourceLabel": "MT5 M15 API",
-  "staleThresholdSec": 180,
+  "staleThresholdSec": 60,
   "symbols": {
     "XAUUSD": {
       "symbol": "XAUUSD",
@@ -104,6 +110,7 @@ NEXT_PUBLIC_REPORT_API_URL="https://your-domain.com/api/mt5-cockpit-report.json"
         "session": { "points": 5, "maxPoints": 5, "sessionName": "London + New York", "detail": "Thanh khoản cao" },
         "rsi14": { "value": 61.4, "points": 0, "maxPoints": 0, "note": "Trọng số 0 — chỉ tham khảo" }
       },
+      "fomo": false,
       "newsBlocked": false,
       "newsDetail": null,
       "updatedAt": "2026-12-22T06:44:48Z",
@@ -138,6 +145,9 @@ Các giá trị hợp lệ cho `closeType`:
 - `BROKER_TP`: Sàn khớp chốt lời TP.
 - `BROKER_SL`: Sàn khớp cắt lỗ SL.
 - `MANUAL_EXTERNAL`: Người dùng đóng thủ công hoặc can thiệp ngoài hệ thống (được gắn nhãn riêng, không tính là hiệu suất bot).
+- Mọi giá trị khác hoặc thiếu được chuẩn hóa là `UNKNOWN`, loại khỏi KPI và đếm riêng.
+
+> Quy tắc fail-closed bắt buộc: một kế hoạch chỉ được đánh dấu `ACTIVE` khi `direction` là chính xác `BUY` hoặc `SELL`, `score ≥ 65` (tính từ 3 thành phần hợp lệ), `planRR ≥ 1,6` & `liveRR ≥ 1,6`, `fomo === false`, `newsBlocked === false`, `atr > 0`, `updatedAt` là chuỗi ISO-8601 có múi giờ hợp lệ (không ở tương lai quá 5s) và độ tuổi dữ liệu **< 60s**. Mọi trường thiếu hoặc sai kiểu đều bị `BLOCKED` kèm lý do cụ thể.
 
 ---
 
@@ -200,6 +210,8 @@ export default function TradingReportPage() {
 │       ├── HistorySection.tsx       # Bộ lọc + bảng lịch sử kế hoạch giao dịch
 │       └── HonestyBanner.tsx        # Tuyên bố minh bạch & giới hạn thống kê
 ├── next.config.mjs                  # Cấu hình static export (output: 'export')
+├── scripts/
+│   └── serve-out.mjs                # Server tĩnh Node thuần cho lệnh npm start (không directory listing)
 ├── tailwind.config.js
 └── tsconfig.json
 ```

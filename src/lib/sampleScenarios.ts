@@ -17,7 +17,7 @@ export const DEMO_SCENARIOS: DemoScenarioOption[] = [
   {
     id: 'blocked_gates',
     label: 'Chặn cổng (FOMO · RR thấp · Tin HIGH · Stale)',
-    description: 'Mô phỏng XAUUSD bị chặn FOMO + RR trực tiếp thấp và XAGUSD bị chặn tin mạnh + dữ liệu cũ.',
+    description: 'Mô phỏng XAUUSD bị chặn FOMO + RR trực tiếp thấp và XAGUSD bị chặn tin mạnh + dữ liệu cũ (≥ 60s).',
   },
   {
     id: 'all_wait',
@@ -39,7 +39,7 @@ export function applyDemoScenario(
         XAUUSD: {
           ...base.symbols.XAUUSD,
           direction: 'BUY',
-          // Price drifted +2.60 (> 0.5 * 4.20 = 2.10) above entry 2664.20 -> triggers FOMO + live RR drops below 1.6
+          // Price drifted +2.90 (> 0.5 * 4.20 = 2.10) above entry 2664.20 -> triggers FOMO + live RR drops below 1.6
           currentPrice: 2667.10,
           entry: 2664.20,
           sl: 2657.90,
@@ -59,6 +59,8 @@ export function applyDemoScenario(
               detail: 'ROC(10) = +0,56% nhưng giá đã trượt khỏi Entry kế hoạch',
             },
           },
+          scoreNormalized: 80, // (16+15+5)/45*100 = 80
+          fomo: true,
           newsBlocked: false,
           newsDetail: null,
           sampleInitialAgeSec: 16,
@@ -98,10 +100,12 @@ export function applyDemoScenario(
               note: 'Trọng số 0 điểm — chỉ tham khảo áp lực bán',
             },
           },
+          scoreNormalized: 71, // (14+13+5)/45*100 = 71.1 -> 71
+          fomo: false,
           newsBlocked: true,
           newsDetail: 'US Core CPI (USD · HIGH) còn 18 phút',
-          sampleInitialAgeSec: 235, // > 180s -> triggers Stale!
-          notes: 'Tín hiệu bị chặn cứng bởi cửa sổ tin mạnh HIGH và dữ liệu báo giá cũ (Stale).',
+          sampleInitialAgeSec: 95, // >= 60s -> triggers Stale!
+          notes: 'Tín hiệu bị chặn cứng bởi cửa sổ tin mạnh HIGH và dữ liệu báo giá cũ (Stale ≥ 60s).',
         },
       },
     };
@@ -141,6 +145,8 @@ export function applyDemoScenario(
             note: 'Trọng số 0 điểm — vùng cân bằng',
           },
         },
+        scoreNormalized: 53, // (11+10+3)/45*100 = 53.3 -> 53
+        fomo: false,
         newsBlocked: false,
         newsDetail: null,
         sampleInitialAgeSec: 15,

@@ -4,7 +4,7 @@
   "isSample": true,
   "accountMode": "DEMO",
   "sourceLabel": "Dữ liệu mẫu tích hợp (DEMO · M15)",
-  "staleThresholdSec": 180,
+  "staleThresholdSec": 60,
   "symbols": {
     "XAUUSD": {
       "symbol": "XAUUSD",
@@ -52,7 +52,8 @@
       "sampleInitialAgeSec": 12,
       "dataSourceLabel": "Dữ liệu mẫu · Gold-API M15 (Demo)",
       "accountMode": "DEMO",
-      "notes": "Thiết lập thuận xu hướng EMA20, biên độ trượt thấp (+0,14×ATR), đủ mọi cổng rủi ro."
+      "notes": "Thiết lập thuận xu hướng EMA20, biên độ trượt thấp (+0,14×ATR), đủ mọi cổng rủi ro.",
+      "fomo": false
     },
     "XAGUSD": {
       "symbol": "XAGUSD",
@@ -100,7 +101,8 @@
       "sampleInitialAgeSec": 18,
       "dataSourceLabel": "Dữ liệu mẫu · Gold-API M15 (Demo)",
       "accountMode": "DEMO",
-      "notes": "Chưa hình thành thiết lập hợp lệ. Giữ trạng thái WAIT và không vào lệnh."
+      "notes": "Chưa hình thành thiết lập hợp lệ. Giữ trạng thái WAIT và không vào lệnh.",
+      "fomo": false
     }
   },
   "history": [

@@ -7,6 +7,7 @@ import {
   ArrowUpRight,
   CheckCircle2,
   Clock3,
+  HelpCircle,
   Info,
   Minus,
   ShieldAlert,
@@ -14,7 +15,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { COCKPIT_RULES } from '@/config/reportConfig';
-import { formatAgeVi, formatPrice } from '@/lib/scoring';
+import { normalizeAccountMode } from '@/lib/kpi';
+import { formatAgeVi, formatNumber, formatPrice } from '@/lib/scoring';
 import type { EvaluatedSymbolPlan } from '@/types/cockpit';
 import { ScoreAndRrGauges } from './ScoreAndRrGauges';
 
@@ -25,28 +27,41 @@ interface SymbolCockpitPanelProps {
 
 export function SymbolCockpitPanel({ plan, isSample }: SymbolCockpitPanelProps) {
   const {
+    symbol,
     snapshot,
+    direction,
     status,
     gates,
     blockingReasons,
     dataAgeSec,
     isStale,
+    isFutureTimestamp,
+    timestampValid,
+    staleThresholdSec,
     driftFromEntry,
     driftInAtr,
   } = plan;
 
-  const isGold = snapshot.symbol === 'XAUUSD';
-  const isWait = status === 'WAIT' || snapshot.direction === 'WAIT';
+  const isGold = symbol === 'XAUUSD';
+  const digits =
+    typeof snapshot.digits === 'number' && Number.isInteger(snapshot.digits) && snapshot.digits >= 0 && snapshot.digits <= 6
+      ? snapshot.digits
+      : isGold
+        ? 2
+        : 3;
+
+  const isWait = status === 'WAIT' && direction === 'WAIT';
   const isActive = status === 'ACTIVE';
   const isBlocked = status === 'BLOCKED';
+  const modeLabel = normalizeAccountMode(snapshot.accountMode);
 
   // Panel border & surface treatment:
-  // WAIT must NEVER look like a trade signal -> neutral slate border, dashed accent, no green/red highlight.
+  // WAIT must NEVER look like a trade signal -> neutral slate border, dashed accent.
   const panelFrameClass = isWait
     ? 'border-dashed border-slate-700/90 bg-terminal-panel/85'
     : isActive
       ? 'border-emerald-500/40 bg-terminal-panel shadow-[0_0_0_1px_rgba(16,185,129,0.12)]'
-      : 'border-amber-500/35 bg-terminal-panel';
+      : 'border-rose-500/35 bg-terminal-panel';
 
   const statusBadge = isActive ? (
     <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/45 bg-emerald-500/15 px-2.5 py-1 text-xs font-bold tracking-wide text-emerald-300">
@@ -65,14 +80,14 @@ export function SymbolCockpitPanel({ plan, isSample }: SymbolCockpitPanelProps) 
     </span>
   );
 
-  // Direction badge — muted neutral when WAIT or BLOCKED
+  // Strict direction badge — UNKNOWN or invalid MUST NEVER render as SELL
   const directionBadge =
-    snapshot.direction === 'WAIT' ? (
+    direction === 'WAIT' ? (
       <span className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800/80 px-2.5 py-1 font-mono text-xs font-semibold text-slate-300">
         <Minus className="h-3.5 w-3.5 text-slate-400" />
         WAIT · Đứng ngoài
       </span>
-    ) : snapshot.direction === 'BUY' ? (
+    ) : direction === 'BUY' ? (
       <span
         className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-mono text-xs font-bold ${
           isActive
@@ -83,7 +98,7 @@ export function SymbolCockpitPanel({ plan, isSample }: SymbolCockpitPanelProps) 
         <ArrowUpRight className="h-3.5 w-3.5" />
         BUY
       </span>
-    ) : (
+    ) : direction === 'SELL' ? (
       <span
         className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-mono text-xs font-bold ${
           isActive
@@ -94,17 +109,35 @@ export function SymbolCockpitPanel({ plan, isSample }: SymbolCockpitPanelProps) 
         <ArrowDownRight className="h-3.5 w-3.5" />
         SELL
       </span>
+    ) : (
+      <span className="inline-flex items-center gap-1 rounded-md border border-rose-500/45 bg-rose-500/15 px-2.5 py-1 font-mono text-xs font-bold text-rose-300">
+        <HelpCircle className="h-3.5 w-3.5" />
+        UNKNOWN · Không hợp lệ
+      </span>
     );
 
-  const { ema20, roc10, session, rsi14 } = snapshot.scoreComponents;
+  const ema20 = snapshot.scoreComponents?.ema20;
+  const roc10 = snapshot.scoreComponents?.roc10;
+  const session = snapshot.scoreComponents?.session;
+  const rsi14 = snapshot.scoreComponents?.rsi14;
+
+  const emaPts = typeof ema20?.points === 'number' && Number.isFinite(ema20.points) ? ema20.points : null;
+  const rocPts = typeof roc10?.points === 'number' && Number.isFinite(roc10.points) ? roc10.points : null;
+  const sessPts = typeof session?.points === 'number' && Number.isFinite(session.points) ? session.points : null;
 
   const gateItems = [
+    { key: 'dir', label: 'Hướng BUY/SELL', ok: gates.directionValid },
     { key: 'score', label: `Điểm ≥ ${COCKPIT_RULES.SCORE_THRESHOLD}`, ok: gates.scorePass },
     { key: 'rr', label: `RR ≥ ${COCKPIT_RULES.MIN_RR.toFixed(1)}`, ok: gates.rrPass },
-    { key: 'fomo', label: 'Không FOMO', ok: gates.noFomo },
-    { key: 'news', label: 'Không tin HIGH', ok: gates.noNewsBlock },
-    { key: 'fresh', label: 'Dữ liệu tươi', ok: gates.freshData },
+    { key: 'fomo', label: 'FOMO = false', ok: gates.noFomo },
+    { key: 'news', label: 'Tin HIGH = false', ok: gates.noNewsBlock },
+    { key: 'atr', label: 'ATR > 0', ok: gates.atrValid },
+    { key: 'fresh', label: `Tươi < ${staleThresholdSec}s`, ok: gates.freshData },
   ];
+
+  const isAgeDanger = isStale || !timestampValid || isFutureTimestamp || dataAgeSec === null;
+  const isAgeWarn =
+    !isAgeDanger && dataAgeSec !== null && dataAgeSec >= staleThresholdSec * 0.7;
 
   return (
     <article
@@ -120,16 +153,26 @@ export function SymbolCockpitPanel({ plan, isSample }: SymbolCockpitPanelProps) 
               }`}
             />
             <h2 className="font-mono text-lg font-bold tracking-tight text-slate-100">
-              {snapshot.symbol}
+              {symbol}
             </h2>
             <span className="rounded bg-terminal-elevated px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-400">
-              {snapshot.timeframe}
+              {snapshot.timeframe || 'M15'}
             </span>
-            <span className="rounded border border-terminal-border-strong bg-terminal-bg px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300/90">
-              {isSample ? 'MẪU · DEMO' : snapshot.accountMode}
+            <span
+              className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                modeLabel === 'REAL'
+                  ? 'border-emerald-500/45 bg-emerald-500/10 text-emerald-300'
+                  : modeLabel === 'UNKNOWN'
+                    ? 'border-rose-500/45 bg-rose-500/10 text-rose-300'
+                    : 'border-terminal-border-strong bg-terminal-bg text-amber-300/90'
+              }`}
+            >
+              {isSample ? 'MẪU · DEMO' : modeLabel}
             </span>
           </div>
-          <p className="mt-0.5 text-xs text-slate-400">{snapshot.displayName}</p>
+          <p className="mt-0.5 text-xs text-slate-400">
+            {snapshot.displayName || (isGold ? 'Vàng giao ngay / USD' : 'Bạc giao ngay / USD')}
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -146,15 +189,20 @@ export function SymbolCockpitPanel({ plan, isSample }: SymbolCockpitPanelProps) 
           </div>
           <div className="mt-0.5 flex items-baseline gap-2.5">
             <span className="font-mono text-3xl font-bold tracking-tight text-slate-50 tabular-nums">
-              {formatPrice(snapshot.currentPrice, snapshot.digits)}
+              {formatPrice(snapshot.currentPrice, digits)}
             </span>
             <span
               className={`font-mono text-xs font-semibold tabular-nums ${
-                snapshot.change24hPct >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                typeof snapshot.change24hPct === 'number' && Number.isFinite(snapshot.change24hPct)
+                  ? snapshot.change24hPct >= 0
+                    ? 'text-emerald-400'
+                    : 'text-rose-400'
+                  : 'text-slate-500'
               }`}
             >
-              {snapshot.change24hPct >= 0 ? '+' : ''}
-              {snapshot.change24hPct.toFixed(2)}% (24h)
+              {typeof snapshot.change24hPct === 'number' && Number.isFinite(snapshot.change24hPct)
+                ? `${snapshot.change24hPct >= 0 ? '+' : ''}${snapshot.change24hPct.toFixed(2)}% (24h)`
+                : '— (24h)'}
             </span>
           </div>
         </div>
@@ -162,18 +210,30 @@ export function SymbolCockpitPanel({ plan, isSample }: SymbolCockpitPanelProps) 
         <div className="flex flex-col items-end gap-1 text-right">
           <div
             className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-xs tabular-nums ${
-              isStale
+              isAgeDanger
                 ? 'border-rose-500/45 bg-rose-500/15 text-rose-300'
-                : dataAgeSec > COCKPIT_RULES.STALE_THRESHOLD_SECONDS * 0.65
+                : isAgeWarn
                   ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
                   : 'border-terminal-border bg-terminal-elevated text-slate-300'
             }`}
           >
             <Clock3 className="h-3.5 w-3.5" />
-            <span>Tuổi dữ liệu: {formatAgeVi(dataAgeSec)}</span>
+            <span>
+              {isFutureTimestamp
+                ? `Mốc tương lai (+${plan.futureSkewSec}s)`
+                : !timestampValid
+                  ? 'Timestamp không hợp lệ'
+                  : `Tuổi dữ liệu: ${formatAgeVi(dataAgeSec)}`}
+            </span>
           </div>
           <span className="text-[11px] text-slate-500">
-            ATR(M15): <strong className="font-mono text-slate-300">{snapshot.atr.toFixed(snapshot.digits)}</strong> · {snapshot.dataSourceLabel}
+            ATR(M15):{' '}
+            <strong
+              className={`font-mono ${plan.atrValid ? 'text-slate-300' : 'text-rose-300'}`}
+            >
+              {plan.atrValid ? formatPrice(snapshot.atr, digits) : 'Không hợp lệ'}
+            </strong>{' '}
+            · {snapshot.dataSourceLabel || 'Chưa rõ nguồn'}
           </span>
         </div>
       </div>
@@ -207,18 +267,20 @@ export function SymbolCockpitPanel({ plan, isSample }: SymbolCockpitPanelProps) 
             {isWait
               ? 'Mức giá tham chiếu (Chưa kích hoạt — Không vào lệnh)'
               : isBlocked
-                ? 'Kế hoạch giá (Đang bị chặn bởi cổng rủi ro)'
+                ? 'Kế hoạch giá (Đang bị chặn — Fail-closed)'
                 : 'Kế hoạch vào lệnh M15 (ACTIVE)'}
           </span>
-          {!isWait && snapshot.entry !== null && (
+          {!isWait && driftFromEntry !== null && (
             <span
               className={`font-mono text-[11px] tabular-nums ${
                 plan.isFomo ? 'font-semibold text-amber-300' : 'text-slate-400'
               }`}
             >
               Độ lệch Entry: {driftFromEntry >= 0 ? '+' : ''}
-              {driftFromEntry.toFixed(snapshot.digits)} ({driftInAtr >= 0 ? '+' : ''}
-              {driftInAtr.toFixed(2)}×ATR)
+              {driftFromEntry.toFixed(digits)}
+              {driftInAtr !== null
+                ? ` (${driftInAtr >= 0 ? '+' : ''}${driftInAtr.toFixed(2)}×ATR)`
+                : ''}
             </span>
           )}
         </div>
@@ -231,7 +293,7 @@ export function SymbolCockpitPanel({ plan, isSample }: SymbolCockpitPanelProps) 
                 isWait ? 'text-slate-500' : 'text-slate-100'
               }`}
             >
-              {isWait ? '—' : formatPrice(snapshot.entry, snapshot.digits)}
+              {isWait ? '—' : formatPrice(snapshot.entry, digits)}
             </div>
           </div>
 
@@ -244,7 +306,7 @@ export function SymbolCockpitPanel({ plan, isSample }: SymbolCockpitPanelProps) 
                 isWait ? 'text-slate-500' : 'text-rose-300'
               }`}
             >
-              {isWait ? '—' : formatPrice(snapshot.sl, snapshot.digits)}
+              {isWait ? '—' : formatPrice(snapshot.sl, digits)}
             </div>
           </div>
 
@@ -257,7 +319,7 @@ export function SymbolCockpitPanel({ plan, isSample }: SymbolCockpitPanelProps) 
                 isWait ? 'text-slate-500' : 'text-emerald-300'
               }`}
             >
-              {isWait ? '—' : formatPrice(snapshot.tp1, snapshot.digits)}
+              {isWait ? '—' : formatPrice(snapshot.tp1, digits)}
             </div>
           </div>
 
@@ -270,7 +332,7 @@ export function SymbolCockpitPanel({ plan, isSample }: SymbolCockpitPanelProps) 
                 isWait ? 'text-slate-500' : 'text-emerald-300/90'
               }`}
             >
-              {isWait ? '—' : formatPrice(snapshot.tp2, snapshot.digits)}
+              {isWait ? '—' : formatPrice(snapshot.tp2, digits)}
             </div>
           </div>
         </div>
@@ -283,7 +345,7 @@ export function SymbolCockpitPanel({ plan, isSample }: SymbolCockpitPanelProps) 
             Phân rã thành phần điểm (Chuẩn hóa từ 45 → 100)
           </span>
           <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-            Tổng thô: {plan.rawScore}/45
+            Tổng thô: {plan.rawScore !== null ? plan.rawScore : '—'}/45
           </span>
         </div>
 
@@ -294,20 +356,22 @@ export function SymbolCockpitPanel({ plan, isSample }: SymbolCockpitPanelProps) 
               <span className="font-medium text-slate-200">
                 Xu hướng EMA20{' '}
                 <span className="font-mono text-[11px] text-slate-400">
-                  ({ema20.emaValue.toFixed(snapshot.digits)})
+                  ({formatPrice(ema20?.emaValue, digits)})
                 </span>
               </span>
               <span className="font-mono font-semibold text-slate-100 tabular-nums">
-                {ema20.points}/{ema20.maxPoints}đ
+                {emaPts !== null ? `${emaPts}/20đ` : '—/20đ'}
               </span>
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-              <div
-                className={`h-full rounded-full ${isWait ? 'bg-slate-500' : 'bg-sky-400/90'}`}
-                style={{ width: `${(ema20.points / ema20.maxPoints) * 100}%` }}
-              />
+              {emaPts !== null && (
+                <div
+                  className={`h-full rounded-full ${isWait ? 'bg-slate-500' : 'bg-sky-400/90'}`}
+                  style={{ width: `${Math.min(100, Math.max(0, (emaPts / 20) * 100))}%` }}
+                />
+              )}
             </div>
-            <p className="text-[11px] text-slate-400">{ema20.detail}</p>
+            <p className="text-[11px] text-slate-400">{ema20?.detail || 'Thiếu dữ liệu EMA20'}</p>
           </div>
 
           {/* ROC10 */}
@@ -316,21 +380,26 @@ export function SymbolCockpitPanel({ plan, isSample }: SymbolCockpitPanelProps) 
               <span className="font-medium text-slate-200">
                 Động lượng ROC(10){' '}
                 <span className="font-mono text-[11px] text-slate-400">
-                  ({roc10.rocPct >= 0 ? '+' : ''}
-                  {roc10.rocPct.toFixed(2)}%)
+                  (
+                  {typeof roc10?.rocPct === 'number' && Number.isFinite(roc10.rocPct)
+                    ? `${roc10.rocPct >= 0 ? '+' : ''}${roc10.rocPct.toFixed(2)}%`
+                    : '—'}
+                  )
                 </span>
               </span>
               <span className="font-mono font-semibold text-slate-100 tabular-nums">
-                {roc10.points}/{roc10.maxPoints}đ
+                {rocPts !== null ? `${rocPts}/20đ` : '—/20đ'}
               </span>
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-              <div
-                className={`h-full rounded-full ${isWait ? 'bg-slate-500' : 'bg-indigo-400/90'}`}
-                style={{ width: `${(roc10.points / roc10.maxPoints) * 100}%` }}
-              />
+              {rocPts !== null && (
+                <div
+                  className={`h-full rounded-full ${isWait ? 'bg-slate-500' : 'bg-indigo-400/90'}`}
+                  style={{ width: `${Math.min(100, Math.max(0, (rocPts / 20) * 100))}%` }}
+                />
+              )}
             </div>
-            <p className="text-[11px] text-slate-400">{roc10.detail}</p>
+            <p className="text-[11px] text-slate-400">{roc10?.detail || 'Thiếu dữ liệu ROC(10)'}</p>
           </div>
 
           {/* Session */}
@@ -338,19 +407,23 @@ export function SymbolCockpitPanel({ plan, isSample }: SymbolCockpitPanelProps) 
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium text-slate-200">
                 Phiên giao dịch{' '}
-                <span className="text-[11px] text-slate-400">({session.sessionName})</span>
+                <span className="text-[11px] text-slate-400">
+                  ({session?.sessionName || '—'})
+                </span>
               </span>
               <span className="font-mono font-semibold text-slate-100 tabular-nums">
-                {session.points}/{session.maxPoints}đ
+                {sessPts !== null ? `${sessPts}/5đ` : '—/5đ'}
               </span>
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-              <div
-                className={`h-full rounded-full ${isWait ? 'bg-slate-500' : 'bg-gold-400/90'}`}
-                style={{ width: `${(session.points / session.maxPoints) * 100}%` }}
-              />
+              {sessPts !== null && (
+                <div
+                  className={`h-full rounded-full ${isWait ? 'bg-slate-500' : 'bg-gold-400/90'}`}
+                  style={{ width: `${Math.min(100, Math.max(0, (sessPts / 5) * 100))}%` }}
+                />
+              )}
             </div>
-            <p className="text-[11px] text-slate-400">{session.detail}</p>
+            <p className="text-[11px] text-slate-400">{session?.detail || 'Thiếu dữ liệu phiên'}</p>
           </div>
 
           {/* RSI14 — explicitly 0 score weight */}
@@ -359,10 +432,12 @@ export function SymbolCockpitPanel({ plan, isSample }: SymbolCockpitPanelProps) 
               <div className="flex items-center gap-2">
                 <span className="text-xs font-medium text-slate-300">RSI(14)</span>
                 <span className="font-mono text-xs font-semibold text-slate-100 tabular-nums">
-                  {rsi14.value.toFixed(1)}
+                  {formatNumber(rsi14?.value, 1)}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500">{rsi14.note}</p>
+              <p className="text-[11px] text-slate-500">
+                {rsi14?.note || 'Trọng số 0 điểm — chỉ hiển thị tham khảo'}
+              </p>
             </div>
             <span className="rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 font-mono text-[10px] font-medium text-slate-400">
               0 điểm · Trọng số 0
@@ -371,10 +446,10 @@ export function SymbolCockpitPanel({ plan, isSample }: SymbolCockpitPanelProps) 
         </div>
       </div>
 
-      {/* 5 Risk Gate Micro-Checks */}
+      {/* 7 Fail-Closed Risk Gates */}
       <div>
         <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-500">
-          Cổng kiểm soát kích hoạt (Phải đạt 5/5)
+          Cổng kiểm soát an toàn fail-closed (Phải đạt 7/7 để ACTIVE)
         </div>
         <div className="flex flex-wrap gap-1.5">
           {gateItems.map((g) => (
@@ -420,7 +495,7 @@ export function SymbolCockpitPanel({ plan, isSample }: SymbolCockpitPanelProps) 
             )}
             <span>
               {isBlocked
-                ? `Lý do bị chặn (${blockingReasons.length})`
+                ? `Lý do bị chặn fail-closed (${blockingReasons.length})`
                 : `Lý do chưa kích hoạt (${blockingReasons.length})`}
             </span>
           </div>
@@ -445,7 +520,7 @@ export function SymbolCockpitPanel({ plan, isSample }: SymbolCockpitPanelProps) 
         <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
           <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
           <span>
-            Đạt đủ 5/5 điều kiện cổng rủi ro (Điểm ≥ 65, RR trực tiếp ≥ 1,6, không FOMO, không tin mạnh, dữ liệu tươi).
+            Đạt đủ 7/7 điều kiện fail-closed (Hướng BUY/SELL hợp lệ, Điểm ≥ 65, RR ≥ 1,6, FOMO=false, Tin HIGH=false, ATR &gt; 0, Timestamp hợp lệ &amp; &lt; {staleThresholdSec}s).
           </span>
         </div>
       )}
