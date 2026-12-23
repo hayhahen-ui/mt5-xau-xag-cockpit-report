@@ -22,6 +22,7 @@ export type ScoreVerdict = 'MẠNH' | 'TRUNG BÌNH' | 'YẾU' | 'BỎ' | 'KHÔNG
 
 export type BlockingReasonCode =
   | 'MISSING_SNAPSHOT'
+  | 'INVALID_IDENTITY'
   | 'DIRECTION_WAIT'
   | 'INVALID_DIRECTION'
   | 'INVALID_PRICE'

@@ -176,6 +176,16 @@ export function evaluateSymbolPlan(
     symbol,
   } as SymbolSnapshot;
 
+    // 0) Identity: symbol phai khop o hien thi va timeframe phai la M15 (P0-1)
+      if (rawSnapshot.symbol !== expectedSymbol || rawSnapshot.timeframe !== 'M15') {
+        blockingReasons.push({
+          code: 'INVALID_IDENTITY',
+          shortLabel: 'Sai mã/khung thời gian',
+          detail: `Snapshot symbol="${String(rawSnapshot.symbol ?? 'thiếu')}" timeframe="${String(rawSnapshot.timeframe ?? 'thiếu')}" không khớp ${expectedSymbol}/M15. Chặn fail-closed.`,
+        });
+      }
+  
+
   // 1) Strict direction check: ONLY 'BUY', 'SELL', 'WAIT'; anything else => 'UNKNOWN' -> BLOCKED
   const direction = parseStrictDirection(rawSnapshot.direction);
   const isTradeDirection = direction === 'BUY' || direction === 'SELL';

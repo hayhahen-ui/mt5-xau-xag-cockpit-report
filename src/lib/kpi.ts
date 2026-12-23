@@ -35,10 +35,14 @@ export function normalizeCloseType(raw: unknown): CloseLabelType | 'UNKNOWN' {
     raw === 'BROKER_TP' ||
     raw === 'BROKER_SL' ||
     raw === 'MANUAL_EXTERNAL'
-  ) {
-    return raw;
-  }
-  return 'UNKNOWN';
+    ) {
+      return raw;
+    }
+    if (raw === 'bot_soft_close') return 'BOT_CLOSED';
+    if (raw === 'broker_tp') return 'BROKER_TP';
+    if (raw === 'broker_sl') return 'BROKER_SL';
+    if (raw === 'manual_or_external') return 'MANUAL_EXTERNAL';
+    return 'UNKNOWN';
 }
 
 export function normalizeAccountMode(raw: unknown): AccountMode | 'UNKNOWN' {
@@ -80,8 +84,12 @@ export function computeKpiSummary(records: HistoryPlanRecord[]): KpiSummary {
   const eligible: Array<{ record: HistoryPlanRecord; closeType: CloseLabelType; mode: AccountMode }> = [];
   const presentModesSet = new Set<AccountMode>();
 
-  for (const r of records) {
-    const mode = normalizeAccountMode(r.accountMode);
+  const seenIds = new Set<string>();
+    for (const r of records) {
+      if (r.symbol !== 'XAUUSD' && r.symbol !== 'XAGUSD') continue;
+      if (r.id && seenIds.has(r.id)) continue;
+      if (r.id) seenIds.add(r.id);
+      const mode = normalizeAccountMode(r.accountMode);
     accountModeCounts[mode] += 1;
 
     const closeType = normalizeCloseType(r.closeType);
@@ -205,8 +213,12 @@ export function computeEquityCurve(records: HistoryPlanRecord[]): EquityPoint[] 
   const validItems: Array<{ record: HistoryPlanRecord; closeType: CloseLabelType; mode: AccountMode }> = [];
   const modes = new Set<AccountMode>();
 
-  for (const r of records) {
-    const closeType = normalizeCloseType(r.closeType);
+  const seenIds2 = new Set<string>();
+    for (const r of records) {
+      if (r.symbol !== 'XAUUSD' && r.symbol !== 'XAGUSD') continue;
+      if (r.id && seenIds2.has(r.id)) continue;
+      if (r.id) seenIds2.add(r.id);
+      const closeType = normalizeCloseType(r.closeType);
     const mode = normalizeAccountMode(r.accountMode);
     if (closeType === 'UNKNOWN' || mode === 'UNKNOWN' || !isValidOutcomeR(r.outcomeR)) {
       continue;
